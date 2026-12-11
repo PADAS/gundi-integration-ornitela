@@ -813,3 +813,64 @@ async def test_process_ornitela_file_no_chain_without_source_file(
 
     assert result["status"] == "success"
     mock_trigger.assert_not_called()
+
+
+@pytest.mark.parametrize("config_class, extra", [
+    (ProcessTelemetryDataActionConfiguration, {}),
+    (ProcessOrnitelaFileActionConfiguration, {"file_name": "bird001.csv"}),
+])
+@pytest.mark.parametrize("configured, expected", [(None, "unassigned"), ("", "unassigned"), ("  cape_vulture ", "cape_vulture")])
+def test_subject_type_defaults_to_unassigned(config_class, extra, configured, expected):
+    data = dict(extra) if configured is None else {**extra, "subject_type": configured}
+
+    assert config_class.parse_obj(data).subject_type == expected
+
+
+@pytest.mark.asyncio
+@patch("app.actions.handlers.FileProcessingLockManager")
+@patch("app.actions.handlers.trigger_action")
+@patch("app.actions.handlers.CloudFileStorage")
+@patch("app.actions.handlers.IntegrationStateManager")
+async def test_process_new_files_passes_the_subject_type_to_the_file_action(
+    mock_state_manager, mock_file_storage_cls, mock_trigger_action, mock_lock_manager_cls, mock_integration
+):
+    mock_file_storage_cls.return_value = make_file_storage_mock(files=["bird001.csv"])
+    mock_trigger_action.side_effect = AsyncMock()
+    mock_state_manager.return_value.set_state = AsyncMock()
+    mock_lock_manager_cls.return_value.acquire_lock = AsyncMock(return_value=True)
+    mock_lock_manager_cls.return_value.release_lock = AsyncMock(return_value=True)
+
+    await action_process_new_files(
+        mock_integration,
+        ProcessTelemetryDataActionConfiguration(bucket_path="telemetry-data", subject_type="stork"),
+    )
+
+    assert mock_trigger_action.call_args[1]["config"].subject_type == "stork"
+
+
+@pytest.mark.asyncio
+@patch("app.actions.handlers._get_sensors_api_client", new_callable=AsyncMock)
+@patch("app.actions.handlers.send_observations_to_gundi")
+@patch("app.actions.handlers.CloudFileStorage")
+async def test_process_ornitela_file_sends_the_configured_subject_type(
+    mock_file_storage_cls, mock_send, mock_get_client, mock_integration
+):
+    mock_file_storage_cls.return_value = make_file_storage_mock()
+    mock_send.return_value = None
+
+    await action_process_ornitela_file(
+        mock_integration,
+        ProcessOrnitelaFileActionConfiguration(
+            bucket_path="telemetry-data", file_name="bird001_20240101.csv", subject_type="stork"
+        ),
+    )
+
+    observations = [o for c in mock_send.call_args_list for o in c.kwargs["observations"]]
+    assert observations
+    assert {o["subject_type"] for o in observations} == {"stork"}
+
+
+def test_type_description_defaults_to_the_portal_text():
+    from app import settings
+
+    assert settings.INTEGRATION_TYPE_DESCRIPTION == "Bird GPS positions and tag sensor readings from Ornitela."
