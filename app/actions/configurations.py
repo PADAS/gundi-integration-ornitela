@@ -10,6 +10,21 @@ class BucketPathMixin:
         return v.strip().strip('/') if v else ""
 
 
+# The subject type Ornitela observations have always carried.
+DEFAULT_SUBJECT_TYPE = "unassigned"
+
+SUBJECT_TYPE_DESCRIPTION = (
+    "The EarthRanger subject type given to birds seen for the first time, for example cape_vulture "
+    "or stork. Defaults to unassigned. Birds already in EarthRanger keep their type."
+)
+
+
+def _blank_subject_type_is_the_default(cls, value):
+    if isinstance(value, str):
+        value = value.strip()
+    return value or DEFAULT_SUBJECT_TYPE
+
+
 class ProcessTelemetryDataActionConfiguration(BucketPathMixin, PullActionConfiguration, ExecutableActionMixin):
     bucket_path: str = pydantic.Field("ornitela/", title="Bucket Path", description="Path within the bucket where telemetry files are stored")
     historical_limit_days: int = pydantic.Field(5, title="Historical Limit Days", description="Number of days to look back for data")
@@ -18,11 +33,14 @@ class ProcessTelemetryDataActionConfiguration(BucketPathMixin, PullActionConfigu
     chunk_size: int = pydantic.Field(3000, title="Chunk Size", description="Number of rows per processing chunk")
     batch_size: int = pydantic.Field(300, title="Batch Size", description="Number of observations per batch when sending to Gundi")
     include_sensor_data: bool = pydantic.Field(True, title="Include Sensor Data", description="Include sensor (SEN_*) rows as observations. Disable to send only GPS position data.")
+    subject_type: str = pydantic.Field(DEFAULT_SUBJECT_TYPE, title="Subject type", description=SUBJECT_TYPE_DESCRIPTION)
+
+    _subject_type = pydantic.validator("subject_type", pre=True, allow_reuse=True)(_blank_subject_type_is_the_default)
 
     @classmethod
     def ui_schema(cls, *args, **kwargs):
         schema = super().ui_schema(*args, **kwargs)
-        schema["ui:order"] = ["bucket_path", "process_most_recent_first", "include_sensor_data", "*"]
+        schema["ui:order"] = ["bucket_path", "process_most_recent_first", "include_sensor_data", "subject_type", "*"]
         return schema
 
 
@@ -41,6 +59,9 @@ class ProcessOrnitelaFileActionConfiguration(BucketPathMixin, InternalActionConf
     historical_limit_days: int = pydantic.Field(5, title="Historical Limit Days", description="Number of days to look back for data")
     batch_size: int = pydantic.Field(500, title="Batch Size", description="Number of observations per batch when sending to Gundi")
     include_sensor_data: bool = pydantic.Field(True, title="Include Sensor Data", description="Include sensor (SEN_*) rows as observations. Disable to send only GPS position data.")
+    subject_type: str = pydantic.Field(DEFAULT_SUBJECT_TYPE, title="Subject type", description=SUBJECT_TYPE_DESCRIPTION)
+
+    _subject_type = pydantic.validator("subject_type", pre=True, allow_reuse=True)(_blank_subject_type_is_the_default)
 
     @pydantic.validator("chain_id", always=True)
     def ensure_chain_id(cls, v, values):

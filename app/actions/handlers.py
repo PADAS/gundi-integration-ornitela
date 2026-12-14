@@ -15,7 +15,7 @@ from app.services.errors import ConfigurationNotFound
 from app.services.activity_logger import activity_logger, log_action_activity
 from app.services.action_scheduler import crontab_schedule, trigger_action
 from gundi_core.schemas.v2.gundi import LogLevel
-from app.actions.configurations import ProcessTelemetryDataActionConfiguration, ProcessOrnitelaFileActionConfiguration, CleanupArchiveActionConfiguration
+from app.actions.configurations import DEFAULT_SUBJECT_TYPE, ProcessTelemetryDataActionConfiguration, ProcessOrnitelaFileActionConfiguration, CleanupArchiveActionConfiguration
 from app.services.state import IntegrationStateManager
 from app.services.file_storage import CloudFileStorage
 from app.actions.utils import FileProcessingLockManager
@@ -141,7 +141,9 @@ async def action_process_ornitela_file(integration, action_config: ProcessOrnite
 
         telemetry_data = await _process_csv_file(file_storage, integration_id, in_progress_path, action_config.include_sensor_data, tag=tag, chain_id=action_config.chain_id)
 
-        transformed_data = list(generate_gundi_observations(telemetry_data, action_config.historical_limit_days))
+        transformed_data = list(generate_gundi_observations(
+            telemetry_data, action_config.historical_limit_days, subject_type=action_config.subject_type
+        ))
         all_batches = list(batches_from_generator(iter(transformed_data), action_config.batch_size))
         observations_sent = 0
         # The template's _get_gundi_api_key has no retry of its own (the send helpers
@@ -309,6 +311,7 @@ async def _trigger_next_chunk(file_storage, integration_id: str, action_config: 
             historical_limit_days=action_config.historical_limit_days,
             batch_size=action_config.batch_size,
             include_sensor_data=action_config.include_sensor_data,
+            subject_type=action_config.subject_type,
         )
         await trigger_action(
             integration_id=integration.id,
@@ -414,6 +417,7 @@ async def action_process_new_files(integration, action_config: ProcessTelemetryD
                     historical_limit_days=action_config.historical_limit_days,
                     batch_size=action_config.batch_size,
                     include_sensor_data=action_config.include_sensor_data,
+                    subject_type=action_config.subject_type,
                 )
 
                 await trigger_action(
@@ -708,7 +712,7 @@ def _create_observation(gps_location: Dict[str, Any], sensor_readings: List[Dict
     }
 
 
-def generate_gundi_observations(telemetry_data: List[Dict[str, Any]], historical_limit_days: int = 30) -> Generator[Dict[str, Any], None, None]:
+def generate_gundi_observations(telemetry_data: List[Dict[str, Any]], historical_limit_days: int = 30, subject_type: str = DEFAULT_SUBJECT_TYPE) -> Generator[Dict[str, Any], None, None]:
     """
     Filters and transforms parsed telemetry rows into Gundi observation dicts.
     GPS rows carry their real location; sensor rows carry location (0, 0).
@@ -746,7 +750,7 @@ def generate_gundi_observations(telemetry_data: List[Dict[str, Any]], historical
             "recorded_at": recorded_at.isoformat(),
             "source": observation["device_id"],
             "source_name": observation["device_name"],
-            "subject_type": "unassigned",
+            "subject_type": subject_type,
             "type": "tracking-device",
             "location": observation["location"],
             "additional": additional,
